@@ -1,0 +1,25 @@
+@startuml
+autonumber
+actor User
+participant Service
+participant Store
+
+User -> Service: begin
+loop for each item
+    Service -> Store: lookup
+    opt cache enabled
+        Store --> Service: cached
+    end
+    Service -> Store: finish loop
+end
+alt success
+    Service --> User: success
+else needs retry
+    opt retry allowed
+        Service -> Store: retry
+    end
+else failure
+    Service --> User: failed
+end
+User -> Service: done
+@enduml

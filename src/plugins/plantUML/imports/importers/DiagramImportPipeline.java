@@ -339,7 +339,9 @@ public class DiagramImportPipeline {
 				importer.getMessageDatas(),
 				importer.getRefDatas(),
 				importer.getCombinedFragments(),
-				importer.getNoteDatas());
+				importer.getNoteDatas(),
+				importer.getActivationDatas(),
+				importer.getParticipantCodes());
 		modelSemanticsMap.putAll(creator.getDiagramSemanticsMap());
 		importer.showPopupWarnings();
 		creator.showPopupWarnings();
