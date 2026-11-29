@@ -31,6 +31,8 @@ public class SequenceDiagramCreator extends  DiagramCreator {
 
     private static final int FRAGMENT_ROW_HEIGHT = 36;
     private static final int FRAGMENT_CLOSING_HEIGHT = 16;
+    // gap vp leaves between the top of a fragment and its first operand, for the "alt" / "loop" tab
+    private static final int OPERAND_HEADER_HEIGHT = 18;
     private static final int FRAGMENT_SIDE_PADDING = 24;
 
     // In case numbering isn't explicit in Puml, assume numbering in order of declaration.
@@ -136,13 +138,20 @@ public class SequenceDiagramCreator extends  DiagramCreator {
             IInteractionOperand operandModel = operandModels.get(index);
             IInteractionOperandUIModel operandShape =
                     (IInteractionOperandUIModel) diagramManager.createDiagramElement(sequenceDiagram, operandModel);
-            shape.addChild(operandShape);
 
-            // the last operand runs to the bottom of the box, the others stop where the next one starts
-            int top = layout.getTop(operand);
+            // the first operand starts under the header, the last runs to the bottom of the box,
+            // the others stop where the next one starts
+            int top = index == 0 ? bounds.y + OPERAND_HEADER_HEIGHT : layout.getTop(operand);
             int bottom = index + 1 == operands.size()
                     ? bounds.y + bounds.height : layout.getTop(operands.get(index + 1));
             operandShape.setBounds(bounds.x, top, bounds.width, bottom - top);
+
+            // operand shapes are left as their own shapes rather than children of the fragment shape
+            // that's how vp stores the ones it draws itself, and the open diagram only draws the
+            // dashed line between operands that are set up that way (vp's sample uses addChild,
+            // which looks fine in exported images but loses the line in the editor)
+            // the editor still only draws the line once the project has been reopened, there's
+            // nothing in the open api that makes it recalculate straight after an import
 
             for (MessageData message : operand.getMessages()) {
                 IMessageUIModel connector = messageShapes.get(message);
@@ -270,7 +279,9 @@ public class SequenceDiagramCreator extends  DiagramCreator {
             for (CombinedFragment.Operand operand : fragment.getOperands()) {
                 int index = operand.getMessageIndex();
                 operandOffsets.put(operand, reservedHeight[index]);
-                reservedHeight[index] += FRAGMENT_ROW_HEIGHT;
+                // the first operand sits under the "alt" / "loop" tab, so its guard needs that much more room
+                boolean isFirst = operand == fragment.getOperands().get(0);
+                reservedHeight[index] += FRAGMENT_ROW_HEIGHT + (isFirst ? OPERAND_HEADER_HEIGHT : 0);
                 operand.getFragments().forEach(this::reserveRows);
             }
             int end = fragment.getEndMessageIndex();
