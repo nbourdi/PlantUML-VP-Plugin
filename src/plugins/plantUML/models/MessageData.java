@@ -13,9 +13,28 @@ public class MessageData extends RelationshipData {
 	private int durationHeight;
 	private boolean isLost;
 	private boolean isFound;
+	// the activation bars this message leaves from and arrives at, null if there isn't one
+	private ActivationData fromActivation;
+	private ActivationData toActivation;
 
 	public MessageData(String source, String target, String type, String name) {
 		super(source, target, type, name);
+	}
+
+	public ActivationData getFromActivation() {
+		return fromActivation;
+	}
+
+	public void setFromActivation(ActivationData fromActivation) {
+		this.fromActivation = fromActivation;
+	}
+
+	public ActivationData getToActivation() {
+		return toActivation;
+	}
+
+	public void setToActivation(ActivationData toActivation) {
+		this.toActivation = toActivation;
 	}
 
 	public String toExportFormat(boolean activate, String indent) {

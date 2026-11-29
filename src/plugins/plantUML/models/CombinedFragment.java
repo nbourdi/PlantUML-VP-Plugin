@@ -6,51 +6,86 @@ import java.util.List;
 public class CombinedFragment {
 
 
-    private String type; // loop, alt, group ..
-    private List<Operand> operands = new ArrayList<CombinedFragment.Operand>();
+    /*
+    a fragment is a tree, e.g. for
 
-    private List<CombinedFragment> nestedCombinedFragments;
+        loop for each item
+            A -> B: lookup
+            opt cache enabled
+                B --> A: cached
+            end
+        end
+
+    the loop has one operand, which owns "lookup" and holds the opt as a nested fragment
+    the opt has one operand, which owns "cached"
+
+    positions are indexes into the importer's full message list, so the order is never lost
+        an operand starts just before the message at messageIndex
+        the fragment ends just before the message at endMessageIndex
+    */
+    private final String type; // loop, alt, opt, group ...
+    private final List<Operand> operands = new ArrayList<>();
+    private int endMessageIndex;
 
     public CombinedFragment(String type) {
         this.type = type;
     }
 
-    public List<CombinedFragment> getNestedCombinedFragments() {
-        return nestedCombinedFragments;
-    }
-    public void setNestedCombinedFragments(List<CombinedFragment> nestedCombinedFragments) {
-        this.nestedCombinedFragments = nestedCombinedFragments;
+    public CombinedFragment(String type, String guard, int messageIndex) {
+        this(type);
+        addOperand(guard, messageIndex);
     }
 
     public List<Operand> getOperands() {
         return operands;
     }
-    public void setOperands(List<Operand> operands) {
-        this.operands = operands;
+    public Operand getCurrentOperand() {
+        return operands.get(operands.size() - 1);
+    }
+
+    public void addOperand(String guard, int messageIndex) {
+        operands.add(new Operand(guard, messageIndex));
     }
 
     public String getType() {
         return type;
     }
-    public void setType(String type) {
-        this.type = type;
+
+    public int getEndMessageIndex() {
+        return endMessageIndex;
+    }
+
+    public void setEndMessageIndex(int endMessageIndex) {
+        this.endMessageIndex = endMessageIndex;
     }
 
     public static class Operand {
-        private List<MessageData> messages = new ArrayList<MessageData>();
-        private String label;
+        private final List<MessageData> messages = new ArrayList<>();
+        private final List<CombinedFragment> fragments = new ArrayList<>();
+        private final String guard;
+        private final int messageIndex;
+
+        // used by the exporter, which doesn't need guards or positions
+        public Operand() {
+            this("", 0);
+        }
+
+        private Operand(String guard, int messageIndex) {
+            this.guard = guard == null ? "" : guard;
+            this.messageIndex = messageIndex;
+        }
 
         public List<MessageData> getMessages() {
             return messages;
         }
-        public void setMessages(List<MessageData> messages) {
-            this.messages = messages;
+        public List<CombinedFragment> getFragments() {
+            return fragments;
         }
-        public String getLabel() {
-            return label;
+        public String getGuard() {
+            return guard;
         }
-        public void setLabel(String label) {
-            this.label = label;
+        public int getMessageIndex() {
+            return messageIndex;
         }
     }
 }

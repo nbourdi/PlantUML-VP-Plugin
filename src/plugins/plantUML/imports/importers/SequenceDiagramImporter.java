@@ -19,6 +19,12 @@ public class SequenceDiagramImporter extends  DiagramImporter {
     private Deque<CombinedFragment> fragmentStack = new ArrayDeque<>();
     private List<CombinedFragment> combinedFragments = new ArrayList<>();
 
+    // participant codes in the order plantuml declared them, so the lifelines can be kept in that order
+    private List<String> participantCodes = new ArrayList<>();
+    private List<ActivationData> activationDatas = new ArrayList<>();
+    // the activations still open on each participant, innermost on top
+    private Map<String, Deque<ActivationData>> openActivations = new HashMap<>();
+
     public SequenceDiagramImporter(SequenceDiagram sequenceDiagram, Map<String, SemanticsData> semanticsMap) {
         super(semanticsMap);
         this.sequenceDiagram = sequenceDiagram;
@@ -36,7 +42,51 @@ public class SequenceDiagramImporter extends  DiagramImporter {
         for (Event event : sequenceDiagram.events()) {
             extractEvent(event);
         }
+        // anything left open (missing "end" or "deactivate") just closes after the last message
+        while (!fragmentStack.isEmpty()) {
+            fragmentStack.pop().setEndMessageIndex(messageDatas.size());
+        }
+        for (Deque<ActivationData> open : openActivations.values()) {
+            while (!open.isEmpty()) {
+                closeActivation(open.pop());
+            }
+        }
+    }
 
+    /*
+    plantuml gives activate / deactivate as separate events between the messages
+
+    activate X
+        if the message just before was sent to X, that message is what started it
+        otherwise it starts at the next message
+        if X is already active, the new bar is nested inside the current one
+    deactivate X (or destroy X)
+        close X's innermost bar at the message just before
+    */
+    private void extractLifeEvent(LifeEvent lifeEvent) {
+        if (lifeEvent.getParticipant() == null) {
+            return;
+        }
+        String code = lifeEvent.getParticipant().getCode();
+        Deque<ActivationData> open = openActivations.computeIfAbsent(code, key -> new ArrayDeque<>());
+
+        if (lifeEvent.isActivate()) {
+            MessageData last = messageDatas.isEmpty() ? null : messageDatas.get(messageDatas.size() - 1);
+            ActivationData activation = new ActivationData(code, open.peek(), messageDatas.size());
+            if (last != null && code.equals(last.getTargetID()) && last.getToActivation() == open.peek()) {
+                activation.setStartMessageIndex(messageDatas.size() - 1);
+                last.setToActivation(activation);
+            }
+            open.push(activation);
+            activationDatas.add(activation);
+        } else if (lifeEvent.isDeactivateOrDestroy() && !open.isEmpty()) {
+            closeActivation(open.pop());
+        }
+    }
+
+    // an activation with no messages in it still gets a small bar at the point it was opened
+    private void closeActivation(ActivationData activation) {
+        activation.setEndMessageIndex(Math.max(activation.getStartMessageIndex(), messageDatas.size() - 1));
     }
 
     private void extractEvent(Event event) {
@@ -44,6 +94,8 @@ public class SequenceDiagramImporter extends  DiagramImporter {
             extractMessage((AbstractMessage) event);
         } else if (event instanceof Grouping) { // fragments
             extractGrouping((Grouping) event);
+        } else if (event instanceof LifeEvent) { // activate, deactivate
+            extractLifeEvent((LifeEvent) event);
         } else if (event instanceof Note) {
             extractNoteEvent((Note) event); // In Sequence notes are events, can't use the entity method like with the other diagrams.
         } else if (event instanceof Reference) { // ref over
@@ -73,10 +125,16 @@ public class SequenceDiagramImporter extends  DiagramImporter {
     private void extractGrouping(Grouping grouping) {
         switch (grouping.getType()) {
             case START: {
-                CombinedFragment fragment = new CombinedFragment(grouping.getTitle());
+                CombinedFragment fragment = new CombinedFragment(
+                        grouping.getTitle(), grouping.getComment(), messageDatas.size());
+                if ("par2".equals(fragment.getType())) {
+                    addWarning("PlantUML par2 is imported as a Visual Paradigm par fragment.");
+                } else if ("group".equals(fragment.getType())) {
+                    addWarning("A PlantUML group is imported as a named Visual Paradigm seq fragment.");
+                }
                 if (!fragmentStack.isEmpty()) {
                     // nested fragment
-                    fragmentStack.peek().getNestedCombinedFragments().add(fragment);
+                    fragmentStack.peek().getCurrentOperand().getFragments().add(fragment);
                 } else {
                     // level 0 fragment
                     combinedFragments.add(fragment);
@@ -88,15 +146,18 @@ public class SequenceDiagramImporter extends  DiagramImporter {
                 // new Operand
                 if (!fragmentStack.isEmpty()) {
                     CombinedFragment fragment = fragmentStack.peek();
-                    CombinedFragment.Operand operand = new CombinedFragment.Operand();
-                    operand.setLabel(grouping.getTitle());
-                    fragment.getOperands().add(operand);
+                    String guard = grouping.getComment();
+                    // a bare "else" in an alt still reads better with a guard on it
+                    if (guard == null && "alt".equals(fragment.getType())) {
+                        guard = "else";
+                    }
+                    fragment.addOperand(guard, messageDatas.size());
                 }
                 break;
             }
             case END: {
                 if (!fragmentStack.isEmpty()) {
-                    fragmentStack.pop();
+                    fragmentStack.pop().setEndMessageIndex(messageDatas.size());
                 }
                 break;
             }
@@ -118,10 +179,11 @@ public class SequenceDiagramImporter extends  DiagramImporter {
         messageData = new MessageData(source, target, relationshipType, labelWithoutNumbering);
         messageData.setSourceID(source);
         messageData.setTargetID(target);
+        if (sequenceNumber != null) {
+            messageData.setSequenceNumber(sequenceNumber.replaceAll("</?[A-Za-z][^>]*>", ""));
+        }
 
         if (message instanceof Message) {
-            messageData.setSequenceNumber(sequenceNumber);
-
             if (message.getArrowConfiguration().isDotted()) messageData.setReply(true);
             if (message.isCreate()) messageData.setCreate(true);
             if (message.isDestroy() || message.getArrowConfiguration().getDressing2().name().equals("CROSSX")) {
@@ -145,20 +207,27 @@ public class SequenceDiagramImporter extends  DiagramImporter {
         }
 
 
-        if (!fragmentStack.isEmpty() && !fragmentStack.peek().getOperands().isEmpty()) {
-            CombinedFragment fragment = fragmentStack.peek();
-            CombinedFragment.Operand currentOperand = fragment.getOperands().get(fragment.getOperands().size() - 1);
-            currentOperand.getMessages().add(messageData);
+        // the message leaves from and arrives at whatever bar is open on each end right now
+        messageData.setFromActivation(currentActivation(source));
+        messageData.setToActivation(currentActivation(target));
 
+        // every message goes in the main list so the order is kept
+        // if it's inside a fragment, the innermost operand it's in also owns it
+        messageDatas.add(messageData);
+        if (!fragmentStack.isEmpty()) {
+            fragmentStack.peek().getCurrentOperand().getMessages().add(messageData);
         }
-        else {
-            messageDatas.add(messageData);
-        }
+    }
+
+    private ActivationData currentActivation(String code) {
+        Deque<ActivationData> open = openActivations.get(code);
+        return open == null ? null : open.peek();
     }
 
     private void extractParticipant(Participant participant) {
         // Extract name and type of participant
         String alias = participant.getCode();
+        participantCodes.add(alias);
         String name = removeBrackets(participant.getDisplay(false).toString());
         ParticipantType participantType = participant.getType();
 
@@ -236,5 +305,13 @@ public class SequenceDiagramImporter extends  DiagramImporter {
 
     public List<NoteData> getNoteDatas() {
         return noteDatas;
+    }
+
+    public List<String> getParticipantCodes() {
+        return participantCodes;
+    }
+
+    public List<ActivationData> getActivationDatas() {
+        return activationDatas;
     }
 }
