@@ -14,6 +14,13 @@ The plugin currently supports conversion to and from:
 
 ---
 
+## **Build from source**
+
+See [BUILD.md](BUILD.md) for JDK requirements, classpath setup, packaging and install steps.
+Build this branch when you need sequence-diagram activation bars and combined fragments; the released `v1.0.0` zip does not include that fix.
+
+---
+
 ## **Installation Guide**
 
 
